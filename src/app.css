@@ -6,3 +6,4 @@ button.kpi:hover{border-color:var(--acc-line)}
 .kpi.red .v{color:var(--red)}.kpi.red{box-shadow:inset 3px 0 0 var(--red)}
 progress{display:block;width:100%;max-width:280px;height:6px;margin-top:6px;accent-color:var(--acc)}
 .list li .row{display:flex;gap:6px;flex-shrink:0}
+.lvhd{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line)}

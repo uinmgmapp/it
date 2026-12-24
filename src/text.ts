@@ -1,6 +1,9 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  leavers: 'Leavers', leftOn: 'Left on', leavingOn: 'Last day', leavingSoon: 'Leaving soon', stillHas: 'still has access to',
+  leaversHelp: 'When HR marks someone as left, each system they can use is queued here for IT to remove. People with a last day set in HR show as leaving soon.',
+  noLeavers: 'No leavers with access. ', waitingIt: 'waiting for IT', kpiLeaving: 'Leaving soon with access',
   reviews: 'Access reviews', startReview: 'Start review', reviewName: 'Name', allSystems: 'All systems', due: 'Due',
   keep: 'Keep', remove: 'Remove', kept: 'Kept', removing: 'Removed', toReview: 'To review', reviewer: 'Reviewer', itReviews: 'IT',
   closeReview: 'Close review', open_: 'Open', closed_: 'Closed', decided: 'decided', removeWhy: 'Why should this access go?',
@@ -25,6 +28,9 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  leavers: 'ผู้ลาออก', leftOn: 'ออกเมื่อ', leavingOn: 'วันทำงานวันสุดท้าย', leavingSoon: 'ใกล้ลาออก', stillHas: 'ยังมีสิทธิ์ใน',
+  leaversHelp: 'เมื่อฝ่ายบุคคลบันทึกว่าพนักงานลาออก ทุกระบบที่ยังใช้ได้จะเข้าคิวให้ไอทียกเลิกที่นี่ ผู้ที่ฝ่ายบุคคลกำหนดวันทำงานวันสุดท้ายแล้วจะแสดงเป็นใกล้ลาออก',
+  noLeavers: 'ไม่มีผู้ลาออกที่ยังมีสิทธิ์ ', waitingIt: 'รอไอที', kpiLeaving: 'ใกล้ลาออกที่ยังมีสิทธิ์',
   reviews: 'ทบทวนสิทธิ์', startReview: 'เริ่มทบทวน', reviewName: 'ชื่อ', allSystems: 'ทุกระบบ', due: 'กำหนดเสร็จ',
   keep: 'คงไว้', remove: 'ยกเลิก', kept: 'คงไว้', removing: 'ยกเลิก', toReview: 'รอทบทวน', reviewer: 'ผู้ทบทวน', itReviews: 'ไอที',
   closeReview: 'ปิดการทบทวน', open_: 'เปิดอยู่', closed_: 'ปิดแล้ว', decided: 'ตัดสินแล้ว', removeWhy: 'เหตุผลที่ควรยกเลิกสิทธิ์นี้',

@@ -20,9 +20,10 @@ type Review = { id: string; ref: string; title: string; system_id: string | null
   created_by_name: string; created_at: string; closed_by_name: string | null; closed_at: string | null; items: number; decided: number; removed: number };
 type Item = { id: string; review_id: string; system_id: string; system_code: string; system_name: string; employee_id: string; employee_name: string; employee_status: string;
   level: string; reviewer_id: string | null; reviewer_name: string | null; decision: 'keep' | 'remove' | null; note: string | null; decided_by_name: string | null; decided_at: string | null };
+type Leaver = { id: string; full_name: string; employee_no: string | null; unit: string | null; status: string; left_on: string | null; live: number; waiting: number };
 type Person = { id: string; full_name: string; email: string; supervisor_id: string | null };
 
-const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'systems'] as const;
+const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'leavers', 'systems'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN = ['supervisor', 'owner', 'it'];
@@ -32,6 +33,7 @@ let me: Whoami;
 let tab: Tab = (TABS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as Tab : 'dashboard';
 let reqs: Req[] = [], acc: Acc[] = [], systems: Sys[] = [], people: Person[] = [];
 let q = '';
+let leavers: Leaver[] = [];
 let reviews: Review[] = [], todo: Item[] = [], openRv: Review | null = null, rvItems: Item[] = [];
 
 const isIt = () => Boolean(me.access.admin || me.access.it);
@@ -76,6 +78,7 @@ async function loadAll() {
     sb.from('access_reviews').select('*').order('created_at', { ascending: false }).limit(100),
   ]);
   reviews = (rv.data ?? []) as Review[];
+  leavers = isIt() ? (((await sb.rpc('it_leavers')).data ?? []) as Leaver[]) : [];
   const openIds = reviews.filter((x) => x.status === 'open').map((x) => x.id);
   todo = openIds.length ? (((await sb.from('access_review_items').select('*').in('review_id', openIds).is('decision', null).order('system_name').limit(2000)).data ?? []) as Item[]) : [];
   if (openRv) { openRv = reviews.find((x) => x.id === openRv!.id) ?? null; if (openRv) await loadItems(); }
@@ -93,22 +96,23 @@ function render() {
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: waiting || undefined } }),
     title: tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
     acts: [h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
-    tabs: TABS.filter((k) => !SIDE.includes(k)).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
+    tabs: TABS.filter((k) => !SIDE.includes(k) && (k !== 'leavers' || isIt())).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && isIt() ? leaversView() : systemsView());
 }
 
 // ---------- dashboard ----------
 function dashboardView() {
   const open = reqs.filter((r) => OPEN.includes(r.status));
-  const leavers = acc.filter((a) => a.employee_status === 'left');
+  const gone = leavers.filter((l) => l.status === 'left'), soon = leavers.filter((l) => l.status !== 'left');
   const mine = acc.filter((a) => a.employee_id === myId());
   return [
     h('div', { class: 'kpis' },
       kpi(forMe().length + reviewForMe().length, tx('kpiYou'), forMe().length + reviewForMe().length ? 'amb' : '', () => goTab('work')),
       kpi(open.length, tx('kpiOpen'), '', () => goTab('requests')),
       isIt() ? kpi(acc.length, tx('kpiAccess'), '', () => goTab('access')) : null,
-      isIt() ? kpi(leavers.length, tx('kpiLeavers'), leavers.length ? 'red' : '', () => goTab('access')) : null),
+      isIt() ? kpi(gone.length, tx('kpiLeavers'), gone.length ? 'red' : '', () => goTab('leavers')) : null,
+      isIt() ? kpi(soon.length, tx('kpiLeaving'), soon.length ? 'amb' : '', () => goTab('leavers')) : null),
     h('div', { class: 'banner info' }, tx('flowHelp')),
     card(tx('yourAccess'), mine.length ? h('ul', { class: 'list' }, mine.map((a) => h('li', null,
       h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, a.system_code), ' ', a.system_name), h('div', { class: 'xs mut' }, `${a.level} · ${tx('since')} ${d(a.granted_at)}`)),
@@ -317,6 +321,29 @@ function startReview() {
       close(); toast(tx('reviewStarted')); await refresh(); openRv = reviews.find((x) => x.id === v.id) ?? null; if (openRv) { await loadItems(); render(); }
     } catch { /* shown */ }
   });
+}
+
+// ---------- leavers ----------
+function leaversView() {
+  const block = (l: Leaver) => {
+    const rows = acc.filter((a) => a.employee_id === l.id);
+    return card(null, [
+      h('div', { class: 'lvhd' }, h('div', { class: 'grow' }, h('b', null, l.full_name), l.employee_no ? ` · ${l.employee_no}` : '', l.unit ? ` · ${l.unit}` : '',
+        h('div', { class: 'xs mut' }, `${l.status === 'left' ? tx('leftOn') : tx('leavingOn')} ${d(l.left_on)} · ${tx('stillHas')} ${l.live}`, l.waiting ? ` · ${l.waiting} ${tx('waitingIt')}` : '')),
+        h('span', { class: `pill ${l.status === 'left' ? 'red' : 'amb'}` }, l.status === 'left' ? tx('leftCo') : tx('leavingSoon'))),
+      h('ul', { class: 'list' }, rows.map((a) => {
+        const r = reqs.find((x) => x.for_id === l.id && x.system_id === a.system_id && x.kind === 'remove' && OPEN.includes(x.status));
+        return h('li', null, h('div', { class: 'grow' }, h('span', { class: 'ref' }, a.system_code), ` ${a.system_name} · ${a.level}`),
+          r ? h('button', { class: 'btn sm p', onclick: () => showRequest(r) }, tx('doRemove'))
+            : l.status === 'left' ? h('button', { class: 'btn sm p', onclick: async () => {
+                if (!(await ensureMfa(root, render))) return;
+                try { await rpc('it_record_access', { p_system: a.system_id, p_employee: a.employee_id, p_level: a.level, p_remove: true }); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+              } }, tx('doRemove'))
+            : h('button', { class: 'btn sm', onclick: () => newRequest(a.system_id, a.employee_id, 'remove') }, tx('removeAccess')));
+      })),
+    ], { flush: true });
+  };
+  return [h('div', { class: 'banner info' }, tx('leaversHelp')), leavers.length ? leavers.map(block) : h('div', { class: 'empty' }, tx('noLeavers'))];
 }
 
 // ---------- systems ----------
