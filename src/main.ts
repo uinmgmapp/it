@@ -16,9 +16,13 @@ type Req = { id: string; ref: string; kind: 'grant' | 'remove'; system_id: strin
 type Acc = { id: string; system_id: string; system_code: string; system_name: string; employee_id: string; employee_name: string; employee_status: string;
   level: string; granted_at: string; granted_by_name: string | null; removed_at: string | null };
 type Sys = { id: string; code: string; name: string; name_th: string | null; asset_type: string | null; owner_id: string | null; owner_name: string | null };
+type Review = { id: string; ref: string; title: string; system_id: string | null; system_name: string | null; due_on: string | null; status: 'open' | 'closed';
+  created_by_name: string; created_at: string; closed_by_name: string | null; closed_at: string | null; items: number; decided: number; removed: number };
+type Item = { id: string; review_id: string; system_id: string; system_code: string; system_name: string; employee_id: string; employee_name: string; employee_status: string;
+  level: string; reviewer_id: string | null; reviewer_name: string | null; decision: 'keep' | 'remove' | null; note: string | null; decided_by_name: string | null; decided_at: string | null };
 type Person = { id: string; full_name: string; email: string; supervisor_id: string | null };
 
-const TABS = ['dashboard', 'work', 'requests', 'access', 'systems'] as const;
+const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'systems'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN = ['supervisor', 'owner', 'it'];
@@ -28,6 +32,7 @@ let me: Whoami;
 let tab: Tab = (TABS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as Tab : 'dashboard';
 let reqs: Req[] = [], acc: Acc[] = [], systems: Sys[] = [], people: Person[] = [];
 let q = '';
+let reviews: Review[] = [], todo: Item[] = [], openRv: Review | null = null, rvItems: Item[] = [];
 
 const isIt = () => Boolean(me.access.admin || me.access.it);
 const myId = () => me.employee!.id;
@@ -35,7 +40,7 @@ const opt = (v: string, label: string, sel = false) => h('option', { value: v, s
 const d = (iso: string | null) => (iso ? fmtDate(iso.slice(0, 10), lang) : '');
 const sname = (s: Sys) => (lang === 'th' && s.name_th ? s.name_th : s.name);
 const pill = (s: string) => h('span', { class: `pill ${s === 'granted' || s === 'removed' ? 'grn' : s === 'rejected' ? 'red' : OPEN.includes(s) ? 'amb' : ''}` }, tx(('st_' + s) as TKey));
-const goTab = (k: Tab) => { tab = k; history.replaceState(null, '', '#' + k); render(); };
+const goTab = (k: Tab) => { tab = k; openRv = null; history.replaceState(null, '', '#' + k); render(); };
 const kpi = (v: number, l: string, tone = '', go?: () => void) =>
   h(go ? 'button' : 'div', { class: `kpi ${tone}`, onclick: go }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 
@@ -44,6 +49,9 @@ const forMe = () => reqs.filter((r) => r.for_id !== myId() && (
   (r.status === 'supervisor' && (r.for_supervisor_id === myId() || me.access.admin)) ||
   (r.status === 'owner' && (r.system_owner_id === myId() || me.access.admin)) ||
   (r.status === 'it' && isIt())));
+
+/** Review items waiting on me: mine as owner, or unowned ones for IT. Never my own access. */
+const reviewForMe = () => todo.filter((i) => i.employee_id !== myId() && (i.reviewer_id === myId() || (i.reviewer_id === null && isIt())));
 
 async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await sb.rpc(fn, args);
@@ -60,18 +68,26 @@ async function start() {
 }
 
 async function loadAll() {
-  const [r, a, s, p] = await Promise.all([
+  const [r, a, s, p, rv] = await Promise.all([
     sb.from('access_requests').select('*').order('created_at', { ascending: false }).limit(500),
     sb.from('system_access').select('*').is('removed_at', null).order('system_name').limit(5000),
     sb.rpc('it_systems'),
     sb.rpc('it_people'),
+    sb.from('access_reviews').select('*').order('created_at', { ascending: false }).limit(100),
   ]);
+  reviews = (rv.data ?? []) as Review[];
+  const openIds = reviews.filter((x) => x.status === 'open').map((x) => x.id);
+  todo = openIds.length ? (((await sb.from('access_review_items').select('*').in('review_id', openIds).is('decision', null).order('system_name').limit(2000)).data ?? []) as Item[]) : [];
+  if (openRv) { openRv = reviews.find((x) => x.id === openRv!.id) ?? null; if (openRv) await loadItems(); }
   reqs = (r.data ?? []) as Req[]; acc = (a.data ?? []) as Acc[]; systems = (s.data ?? []) as Sys[]; people = (p.data ?? []) as Person[];
+}
+async function loadItems() {
+  rvItems = ((await sb.from('access_review_items').select('*').eq('review_id', openRv!.id).order('system_name').order('employee_name').limit(5000)).data ?? []) as Item[];
 }
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const waiting = forMe().length;
+  const waiting = forMe().length + reviewForMe().length;
   const view = shell({
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'it', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: waiting || undefined } }),
@@ -79,7 +95,7 @@ function render() {
     acts: [h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
     tabs: TABS.filter((k) => !SIDE.includes(k)).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : systemsView());
 }
 
 // ---------- dashboard ----------
@@ -89,7 +105,7 @@ function dashboardView() {
   const mine = acc.filter((a) => a.employee_id === myId());
   return [
     h('div', { class: 'kpis' },
-      kpi(forMe().length, tx('kpiYou'), forMe().length ? 'amb' : '', () => goTab('work')),
+      kpi(forMe().length + reviewForMe().length, tx('kpiYou'), forMe().length + reviewForMe().length ? 'amb' : '', () => goTab('work')),
       kpi(open.length, tx('kpiOpen'), '', () => goTab('requests')),
       isIt() ? kpi(acc.length, tx('kpiAccess'), '', () => goTab('access')) : null,
       isIt() ? kpi(leavers.length, tx('kpiLeavers'), leavers.length ? 'red' : '', () => goTab('access')) : null),
@@ -103,8 +119,12 @@ function dashboardView() {
 
 // ---------- my work ----------
 function workView() {
-  const list = forMe();
-  return list.length ? card(`${tx('waitingYou')} (${list.length})`, reqList(list), { flush: true }) : h('div', { class: 'empty' }, tx('allClear'));
+  const list = forMe(), items = reviewForMe();
+  if (!list.length && !items.length) return h('div', { class: 'empty' }, tx('allClear'));
+  return [
+    list.length ? card(`${tx('waitingYou')} (${list.length})`, reqList(list), { flush: true }) : null,
+    items.length ? card(`${tx('yourReview')} (${items.length})`, itemList(items, true), { flush: true }) : null,
+  ];
 }
 
 // ---------- requests ----------
@@ -210,6 +230,92 @@ function recordExisting() {
   [h('button', { type: 'submit', class: 'btn p' }, tx('save'))], async () => {
     if (!(await ensureMfa(root, render))) return;
     try { await rpc('it_record_access', { p_system: s.value, p_employee: p.value, p_level: level.value, p_remove: false }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+// ---------- access reviews ----------
+const canDecide = (i: Item) => i.employee_id !== myId() && (i.reviewer_id === myId() || isIt());
+const rvTitle = (r: Review | undefined) => (r ? `${r.ref} · ${r.title}` : '');
+
+function itemList(items: Item[], showReview = false) {
+  return h('ul', { class: 'list' }, items.map((i) => h('li', null,
+    h('div', { class: 'grow' },
+      h('div', null, h('b', null, i.employee_name), i.employee_status === 'left' ? [' ', h('span', { class: 'pill red' }, tx('leftCo'))] : null,
+        ` · `, h('span', { class: 'ref' }, i.system_code), ` ${i.system_name} · ${i.level}`),
+      h('div', { class: 'xs mut' }, [showReview ? rvTitle(reviews.find((r) => r.id === i.review_id)) : null,
+        `${tx('reviewer')}: ${i.reviewer_name ?? tx('itReviews')}`,
+        i.decided_at ? `${i.decided_by_name} · ${fmtDateTime(i.decided_at, lang)}` : null, i.note].filter(Boolean).join(' · '))),
+    i.decision ? h('span', { class: `pill ${i.decision === 'keep' ? 'grn' : 'red'}` }, i.decision === 'keep' ? tx('kept') : tx('removing'))
+      : canDecide(i) && (reviews.find((r) => r.id === i.review_id)?.status === 'open') ? h('div', { class: 'row' },
+        h('button', { class: 'btn sm', onclick: () => decideItem(i, false) }, tx('remove')),
+        h('button', { class: 'btn sm p', onclick: () => decideItem(i, true) }, tx('keep')))
+      : h('span', { class: 'pill amb' }, tx('toReview')))));
+}
+
+async function decideItem(i: Item, keep: boolean) {
+  const go = async (note: string | null) => {
+    if (!(await ensureMfa(root, render))) return false;
+    try { await rpc('review_decide', { p_item: i.id, p_keep: keep, p_note: note }); await refresh(); return true; } catch { return false; }
+  };
+  if (keep) { await go(null); return; }
+  const why = h('textarea', { rows: 2, required: true });
+  const { close } = sheet(`${tx('remove')} · ${i.employee_name} · ${i.system_name}`, [field(tx('removeWhy'), why, { full: true }), h('div', { class: 'mut sm' }, tx('mfa'))],
+    [h('button', { type: 'submit', class: 'btn p' }, tx('remove'))], async () => { if (await go(why.value.trim())) close(); });
+}
+
+function reviewsView() {
+  if (openRv) return reviewDetail(openRv);
+  return [
+    h('div', { class: 'banner info' }, tx('reviewHelp')),
+    card(tx('reviews'), reviews.length ? h('ul', { class: 'list' }, reviews.map((r) => h('li', { class: 'r', onclick: async () => { openRv = r; await loadItems(); render(); } },
+      h('div', { class: 'grow' },
+        h('div', null, h('span', { class: 'ref' }, r.ref), ' ', h('b', null, r.title), ` · ${r.system_name ?? tx('allSystems')}`),
+        h('div', { class: 'xs mut' }, [`${r.decided}/${r.items} ${tx('decided')}`, r.removed ? `${r.removed} ${tx('removing').toLowerCase()}` : null,
+          r.due_on ? `${tx('due')} ${d(r.due_on)}` : null, r.closed_at ? `${tx('closed_')} ${d(r.closed_at)}` : null].filter(Boolean).join(' · ')),
+        h('progress', { max: r.items || 1, value: r.decided })),
+      h('span', { class: `pill ${r.status === 'open' ? 'amb' : 'grn'}` }, r.status === 'open' ? tx('open_') : tx('closed_'))))) : h('div', { class: 'empty' }, tx('noReviews')), {
+      flush: true, acts: isIt() ? [h('button', { class: 'btn sm p', onclick: () => startReview() }, '+ ' + tx('startReview'))] : [],
+    }),
+  ];
+}
+
+function reviewDetail(r: Review) {
+  const left = rvItems.filter((i) => !i.decision).length;
+  const csv = () => {
+    const rows = [['System', 'Person', 'Level', 'Reviewer', 'Decision', 'Decided by', 'Decided at', 'Note'],
+      ...rvItems.map((i) => [`${i.system_code} ${i.system_name}`, i.employee_name, i.level, i.reviewer_name ?? 'IT', i.decision ?? '', i.decided_by_name ?? '', i.decided_at ?? '', i.note ?? ''])];
+    const text = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' })), download: `${r.ref}-${r.title}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  };
+  const close = async () => {
+    if (!(await ensureMfa(root, render))) return;
+    try { await rpc('it_review_close', { p_id: r.id }); toast(tx('reviewClosed')); await refresh(); } catch { /* shown */ }
+  };
+  return [
+    h('div', { class: 'filters' }, h('button', { class: 'btn', onclick: () => { openRv = null; render(); } }, '← ' + tx('back')),
+      h('button', { class: 'btn', onclick: csv }, tx('download')),
+      isIt() && r.status === 'open' ? h('button', { class: 'btn p', disabled: left > 0 || undefined, onclick: close }, tx('closeReview')) : null),
+    h('div', { class: 'kpis' }, kpi(r.items, tx('access')), kpi(r.decided, tx('decided')), kpi(left, tx('toReview'), left ? 'amb' : ''),
+      kpi(r.removed, tx('removing'), r.removed ? 'red' : '')),
+    card(`${rvTitle(r)}${r.due_on ? ` · ${tx('due')} ${d(r.due_on)}` : ''}`, rvItems.length ? itemList(rvItems) : h('div', { class: 'empty' }, tx('nothing')), { flush: true }),
+  ];
+}
+
+function startReview() {
+  if (!acc.length) { toast(tx('noAccessYet'), 'err'); return; }
+  const now = new Date(), qn = Math.floor(now.getMonth() / 3) + 1;
+  const name = h('input', { required: true, value: `Q${qn} ${now.getFullYear()}` });
+  const s = h('select', null, opt('', tx('allSystems')), systems.map((x) => opt(x.id, `${x.code} · ${sname(x)}`)));
+  const due = h('input', { type: 'date' });
+  const { close } = sheet(tx('startReview'), [h('div', { class: 'mut sm' }, tx('reviewHelp')),
+    h('div', { class: 'fg' }, field(tx('reviewName'), name), field(tx('system'), s), field(tx('due'), due))],
+  [h('button', { type: 'submit', class: 'btn p' }, tx('startReview'))], async () => {
+    if (!(await ensureMfa(root, render))) return;
+    try {
+      const v = await rpc<Review & { items: number }>('it_review_start', { p_title: name.value, p_system: s.value || null, p_due: due.value || null });
+      close(); toast(tx('reviewStarted')); await refresh(); openRv = reviews.find((x) => x.id === v.id) ?? null; if (openRv) { await loadItems(); render(); }
+    } catch { /* shown */ }
   });
 }
 

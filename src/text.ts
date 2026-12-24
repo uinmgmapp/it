@@ -1,6 +1,12 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  reviews: 'Access reviews', startReview: 'Start review', reviewName: 'Name', allSystems: 'All systems', due: 'Due',
+  keep: 'Keep', remove: 'Remove', kept: 'Kept', removing: 'Removed', toReview: 'To review', reviewer: 'Reviewer', itReviews: 'IT',
+  closeReview: 'Close review', open_: 'Open', closed_: 'Closed', decided: 'decided', removeWhy: 'Why should this access go?',
+  reviewHelp: 'A review copies today\'s access list. Each system owner keeps or removes every person on their systems. IT reviews systems with no owner, and access the owner holds. Removals go to IT to carry out.',
+  reviewStarted: 'Review started.', reviewClosed: 'Review closed.', back: 'Back', download: 'Download CSV', yourReview: 'Access to review',
+  noReviews: 'No reviews yet.', noAccessYet: 'Record who has access first, under Who has access.', progress: 'Progress',
   title: 'IT', dashboard: 'Dashboard', work: 'My work', requests: 'Access requests', access: 'Who has access', systems: 'Systems',
   newRequest: 'Request access', removeAccess: 'Ask to remove', save: 'Save', saved: 'Saved', close: 'Close', cancel: 'Cancel',
   system: 'System', person: 'For', me: 'Me', level: 'Access level', reason: 'Why it is needed', neededBy: 'Needed by', note: 'Note',
@@ -19,6 +25,12 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  reviews: 'ทบทวนสิทธิ์', startReview: 'เริ่มทบทวน', reviewName: 'ชื่อ', allSystems: 'ทุกระบบ', due: 'กำหนดเสร็จ',
+  keep: 'คงไว้', remove: 'ยกเลิก', kept: 'คงไว้', removing: 'ยกเลิก', toReview: 'รอทบทวน', reviewer: 'ผู้ทบทวน', itReviews: 'ไอที',
+  closeReview: 'ปิดการทบทวน', open_: 'เปิดอยู่', closed_: 'ปิดแล้ว', decided: 'ตัดสินแล้ว', removeWhy: 'เหตุผลที่ควรยกเลิกสิทธิ์นี้',
+  reviewHelp: 'การทบทวนจะคัดลอกรายชื่อผู้มีสิทธิ์ ณ วันนี้ เจ้าของระบบตัดสินว่าคงไว้หรือยกเลิกแต่ละคน ไอทีทบทวนระบบที่ไม่มีเจ้าของและสิทธิ์ของเจ้าของเอง การยกเลิกส่งให้ไอทีดำเนินการ',
+  reviewStarted: 'เริ่มการทบทวนแล้ว', reviewClosed: 'ปิดการทบทวนแล้ว', back: 'กลับ', download: 'ดาวน์โหลด CSV', yourReview: 'สิทธิ์ที่รอทบทวน',
+  noReviews: 'ยังไม่มีการทบทวน', noAccessYet: 'บันทึกผู้มีสิทธิ์ก่อนที่แท็บผู้มีสิทธิ์', progress: 'ความคืบหน้า',
   title: 'ไอที', dashboard: 'แดชบอร์ด', work: 'งานของฉัน', requests: 'คำขอสิทธิ์', access: 'ผู้มีสิทธิ์', systems: 'ระบบ',
   newRequest: 'ขอสิทธิ์', removeAccess: 'ขอยกเลิกสิทธิ์', save: 'บันทึก', saved: 'บันทึกแล้ว', close: 'ปิด', cancel: 'ยกเลิก',
   system: 'ระบบ', person: 'สำหรับ', me: 'ตัวฉัน', level: 'ระดับสิทธิ์', reason: 'เหตุผลที่ต้องใช้', neededBy: 'ต้องการภายใน', note: 'หมายเหตุ',
