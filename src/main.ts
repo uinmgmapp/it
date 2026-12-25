@@ -23,7 +23,7 @@ type Item = { id: string; review_id: string; system_id: string; system_code: str
 type Leaver = { id: string; full_name: string; employee_no: string | null; unit: string | null; status: string; left_on: string | null; live: number; waiting: number };
 type Person = { id: string; full_name: string; email: string; supervisor_id: string | null };
 
-const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'leavers', 'systems'] as const;
+const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'leavers', 'changes', 'systems'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN = ['supervisor', 'owner', 'it'];
@@ -70,13 +70,15 @@ async function start() {
 }
 
 async function loadAll() {
-  const [r, a, s, p, rv] = await Promise.all([
+  const [r, a, s, p, rv, cg] = await Promise.all([
     sb.from('access_requests').select('*').order('created_at', { ascending: false }).limit(500),
     sb.from('system_access').select('*').is('removed_at', null).order('system_name').limit(5000),
     sb.rpc('it_systems'),
     sb.rpc('it_people'),
     sb.from('access_reviews').select('*').order('created_at', { ascending: false }).limit(100),
+    sb.from('changes').select('*').order('created_at', { ascending: false }).limit(1000),
   ]);
+  chgs = (cg.data ?? []) as Chg[];
   reviews = (rv.data ?? []) as Review[];
   leavers = isIt() ? (((await sb.rpc('it_leavers')).data ?? []) as Leaver[]) : [];
   const openIds = reviews.filter((x) => x.status === 'open').map((x) => x.id);
@@ -90,15 +92,15 @@ async function loadItems() {
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const waiting = forMe().length + reviewForMe().length;
+  const waiting = forMe().length + reviewForMe().length + chgForMe().length;
   const view = shell({
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'it', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: waiting || undefined } }),
     title: tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
-    acts: [h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
-    tabs: TABS.filter((k) => !SIDE.includes(k) && (k !== 'leavers' || isIt())).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
+    acts: [tab === 'changes' && isIt() ? h('button', { class: 'btn p', onclick: () => editChange() }, '+ ' + tx('newChange')) : h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
+    tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes') || isIt() || (k === 'changes' && chgs.length > 0))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && isIt() ? leaversView() : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && isIt() ? leaversView() : tab === 'changes' ? changesView() : systemsView());
 }
 
 // ---------- dashboard ----------
@@ -108,11 +110,12 @@ function dashboardView() {
   const mine = acc.filter((a) => a.employee_id === myId());
   return [
     h('div', { class: 'kpis' },
-      kpi(forMe().length + reviewForMe().length, tx('kpiYou'), forMe().length + reviewForMe().length ? 'amb' : '', () => goTab('work')),
+      kpi(forMe().length + reviewForMe().length + chgForMe().length, tx('kpiYou'), forMe().length + reviewForMe().length + chgForMe().length ? 'amb' : '', () => goTab('work')),
       kpi(open.length, tx('kpiOpen'), '', () => goTab('requests')),
       isIt() ? kpi(acc.length, tx('kpiAccess'), '', () => goTab('access')) : null,
       isIt() ? kpi(gone.length, tx('kpiLeavers'), gone.length ? 'red' : '', () => goTab('leavers')) : null,
-      isIt() ? kpi(soon.length, tx('kpiLeaving'), soon.length ? 'amb' : '', () => goTab('leavers')) : null),
+      isIt() ? kpi(soon.length, tx('kpiLeaving'), soon.length ? 'amb' : '', () => goTab('leavers')) : null,
+      isIt() ? kpi(chgs.filter((c) => c.status === 'approval' || c.status === 'approved').length, tx('kpiChanges'), '', () => goTab('changes')) : null),
     h('div', { class: 'banner info' }, tx('flowHelp')),
     card(tx('yourAccess'), mine.length ? h('ul', { class: 'list' }, mine.map((a) => h('li', null,
       h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, a.system_code), ' ', a.system_name), h('div', { class: 'xs mut' }, `${a.level} · ${tx('since')} ${d(a.granted_at)}`)),
@@ -123,11 +126,12 @@ function dashboardView() {
 
 // ---------- my work ----------
 function workView() {
-  const list = forMe(), items = reviewForMe();
-  if (!list.length && !items.length) return h('div', { class: 'empty' }, tx('allClear'));
+  const list = forMe(), items = reviewForMe(), cl = chgForMe();
+  if (!list.length && !items.length && !cl.length) return h('div', { class: 'empty' }, tx('allClear'));
   return [
     list.length ? card(`${tx('waitingYou')} (${list.length})`, reqList(list), { flush: true }) : null,
     items.length ? card(`${tx('yourReview')} (${items.length})`, itemList(items, true), { flush: true }) : null,
+    cl.length ? card(`${tx('changesForYou')} (${cl.length})`, chgList(cl), { flush: true }) : null,
   ];
 }
 
@@ -357,6 +361,165 @@ function systemsView() {
       h('td', null, h('button', { class: 'btn sm', onclick: () => newRequest(s.id) }, tx('newRequest')))))))) : h('div', { class: 'empty' }, tx('noSystems')), {
     flush: true, acts: isIt() ? [h('a', { class: 'btn sm', href: '../assets/#register' }, tx('openAssets'))] : [],
   });
+}
+
+// ---------- change log ----------
+type Chg = { id: string; ref: string; title: string; description: string | null; system_id: string | null; system_code: string | null; system_name: string | null;
+  affects: string | null; category: 'standard' | 'normal' | 'emergency'; risk: 'low' | 'medium' | 'high'; reason: string | null; impact: string | null; plan: string | null;
+  backout: string | null; test_plan: string | null; planned_start: string | null; planned_end: string | null; requested_by: string; requested_by_name: string;
+  assigned_to: string | null; assigned_name: string | null; status: 'approval' | 'approved' | 'done' | 'closed' | 'rejected' | 'cancelled';
+  approved_by: string | null; approved_by_name: string | null; approved_at: string | null; approval_note: string | null; done_by: string | null; done_by_name: string | null;
+  done_at: string | null; actual_start: string | null; actual_end: string | null; result: string | null; result_note: string | null;
+  closed_by_name: string | null; closed_at: string | null; review_note: string | null; created_at: string; approver_id: string | null; approver_name: string | null };
+let chgs: Chg[] = [];
+let cTab: 'open' | 'review' | 'log' = 'open';
+
+const chgWhat = (c: Chg) => (c.system_name ? `${c.system_code} ${c.system_name}` : c.affects ?? '');
+const needsApproval = (c: Chg) => c.status === 'approval' || (c.category === 'emergency' && !c.approved_by && (c.status === 'approved' || c.status === 'done'));
+const notMine = (c: Chg) => c.requested_by !== myId() && c.assigned_to !== myId() && c.done_by !== myId();
+const canApprove = (c: Chg) => needsApproval(c) && notMine(c) && (c.approver_id === myId() || Boolean(me.access.admin) || (c.approver_id === null && isIt()));
+const canDo = (c: Chg) => c.status === 'approved' && isIt() && (c.assigned_to === null || c.assigned_to === myId() || Boolean(me.access.admin));
+const canClose = (c: Chg) => c.status === 'done' && isIt() && (c.done_by !== myId() || Boolean(me.access.admin)) && !(c.category === 'emergency' && !c.approved_by);
+const chgForMe = () => chgs.filter((c) => canApprove(c) || (canDo(c) && c.assigned_to === myId()) || canClose(c));
+const chgPill = (c: Chg) => h('span', { class: `pill ${c.status === 'closed' ? 'grn' : c.status === 'rejected' ? 'red' : c.status === 'cancelled' ? '' : 'amb'}` },
+  c.status === 'approved' && needsApproval(c) ? tx('c_emergencyOpen') : tx(('c_' + c.status) as TKey));
+const toLocal = (iso: string | null) => { if (!iso) return ''; const x = new Date(iso); return new Date(x.getTime() - x.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
+const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
+const dt = (iso: string | null) => (iso ? fmtDateTime(iso, lang) : '');
+
+function chgList(list: Chg[]) {
+  if (!list.length) return h('div', { class: 'empty' }, tx('nothing'));
+  return h('ul', { class: 'list' }, list.map((c) => h('li', { class: 'r', onclick: () => showChange(c) },
+    h('div', { class: 'grow' },
+      h('div', null, h('span', { class: 'ref' }, c.ref), ' ', h('b', null, c.title), ` · ${chgWhat(c)}`),
+      h('div', { class: 'xs mut' }, [tx(('cat_' + c.category) as TKey), `${tx('risk')} ${tx(('r_' + c.risk) as TKey).toLowerCase()}`,
+        c.planned_start ? `${tx('planned')} ${dt(c.planned_start)}` : null, c.assigned_name, c.result ? tx(('res_' + c.result) as TKey) : null].filter(Boolean).join(' · '))),
+    chgPill(c))));
+}
+
+function changesView() {
+  const open = chgs.filter((c) => c.status === 'approval' || c.status === 'approved')
+    .sort((a, b) => (a.planned_start ?? '9').localeCompare(b.planned_start ?? '9'));
+  const review = chgs.filter((c) => c.status === 'done');
+  const log = chgs.filter((c) => ['closed', 'rejected', 'cancelled'].includes(c.status));
+  const tabs: [typeof cTab, string, number][] = [['open', tx('cOpen'), open.length], ['review', tx('cReview'), review.length], ['log', tx('cLog'), log.length]];
+  const strip = h('div', { class: 'ptabs' }, tabs.map(([k, l, n]) => h('button', { class: cTab === k ? 'on' : '', onclick: () => { cTab = k; render(); } }, l, h('span', { class: 'n' }, String(n)))));
+  const csv = () => {
+    const rows = [['Ref', 'Title', 'System', 'Type', 'Risk', 'Asked by', 'Approved by', 'Approved at', 'Carried out by', 'Start', 'End', 'Result', 'Closed by', 'Closed at', 'Status'],
+      ...log.map((c) => [c.ref, c.title, chgWhat(c), c.category, c.risk, c.requested_by_name, c.approved_by_name ?? '', c.approved_at ?? '', c.done_by_name ?? '',
+        c.actual_start ?? '', c.actual_end ?? '', c.result ?? '', c.closed_by_name ?? '', c.closed_at ?? '', c.status])];
+    const text = rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' })), download: 'change-log.csv' });
+    document.body.append(a); a.click(); a.remove();
+  };
+  return [strip,
+    cTab === 'open' ? [h('div', { class: 'banner info' }, tx('changeHelp')), card(`${tx('cOpen')} (${open.length})`, chgList(open), { flush: true })] :
+    cTab === 'review' ? card(`${tx('cReview')} (${review.length})`, chgList(review), { flush: true }) :
+    card(`${tx('cLog')} (${log.length})`, chgList(log), { flush: true, acts: log.length ? [h('button', { class: 'btn sm', onclick: csv }, tx('download'))] : [] }),
+  ];
+}
+
+function showChange(c: Chg) {
+  const row = (label: string, v: string | null) => (v ? h('div', { class: 'fl full' }, h('label', null, label), h('div', { class: 'pre' }, v)) : null);
+  const step = (label: string, who: string | null, at: string | null, active: boolean, extra?: string | null) => h('li', null,
+    h('div', { class: 'grow' }, h('div', { class: active ? 'b' : '' }, label), h('div', { class: 'xs mut' }, who ? [`${who} · ${dt(at)}`, extra].filter(Boolean).join(' · ') : '—')),
+    who ? h('span', { class: 'pill grn' }, '✓') : active ? h('span', { class: 'pill amb' }, '…') : null);
+  const approvalLabel = c.category === 'standard' ? tx('preApproved') : `${tx('approval')} · ${c.approver_name ?? tx('anyIt')}`;
+  const { close } = sheet(`${c.ref} · ${c.title}`, [
+    h('div', { class: 'row' }, chgPill(c), h('span', { class: 'pill' }, tx(('cat_' + c.category) as TKey)), h('span', { class: `pill ${c.risk === 'high' ? 'red' : c.risk === 'medium' ? 'amb' : ''}` }, `${tx('risk')} ${tx(('r_' + c.risk) as TKey).toLowerCase()}`)),
+    h('div', { class: 'fg' },
+      h('div', { class: 'fl' }, h('label', null, tx('system')), h('div', null, chgWhat(c))),
+      h('div', { class: 'fl' }, h('label', null, tx('requestedBy')), h('div', null, `${c.requested_by_name} · ${dt(c.created_at)}`)),
+      h('div', { class: 'fl' }, h('label', null, tx('assigned')), h('div', null, c.assigned_name ?? '—')),
+      h('div', { class: 'fl' }, h('label', null, tx('planned')), h('div', null, c.planned_start ? `${dt(c.planned_start)}${c.planned_end ? ' – ' + dt(c.planned_end) : ''}` : '—')),
+      row(tx('chgReason'), c.reason), row(tx('chgDesc'), c.description), row(tx('impact'), c.impact), row(tx('chgPlan'), c.plan), row(tx('testPlan'), c.test_plan), row(tx('backout'), c.backout)),
+    h('div', { class: 'dsec' }, tx('steps')),
+    h('ul', { class: 'list' },
+      c.category === 'standard' ? step(approvalLabel, c.requested_by_name, c.created_at, false) : step(approvalLabel, c.approved_by_name, c.approved_at, needsApproval(c), c.approval_note),
+      step(tx('carriedOut'), c.done_by_name, c.done_at, c.status === 'approved', c.result ? [tx(('res_' + c.result) as TKey), c.result_note].filter(Boolean).join(': ') : null),
+      step(tx('reviewed'), c.closed_by_name, c.closed_at, c.status === 'done', c.review_note)),
+    c.status === 'cancelled' && c.result_note ? h('div', { class: 'mut sm' }, `${tx('cancelled')}: ${c.result_note}`) : null,
+  ] as Node[], [
+    isIt() && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { close(); cancelChange(c); } }, tx('cancelChange')) : null,
+    isIt() && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); editChange(c); } }, tx('edit')) : null,
+    canApprove(c) ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); decideChange(c, false); } }, tx('reject')) : null,
+    canApprove(c) ? h('button', { type: 'button', class: 'btn p', onclick: () => { close(); decideChange(c, true); } }, tx('approve')) : null,
+    canDo(c) ? h('button', { type: 'button', class: 'btn p', onclick: () => { close(); recordResult(c); } }, tx('recordResult')) : null,
+    canClose(c) ? h('button', { type: 'button', class: 'btn p', onclick: () => { close(); closeChange(c); } }, tx('reviewClose')) : null,
+  ] as Node[]);
+}
+
+function editChange(c?: Chg) {
+  const title = h('input', { required: true, value: c?.title ?? '' });
+  const cat = h('select', null, (['normal', 'standard', 'emergency'] as const).map((k) => opt(k, tx(('cat_' + k) as TKey), (c?.category ?? 'normal') === k))) as HTMLSelectElement;
+  const risk = h('select', null, (['low', 'medium', 'high'] as const).map((k) => opt(k, tx(('r_' + k) as TKey), (c?.risk ?? 'low') === k)));
+  const sys = h('select', null, opt('', tx('otherSystem'), !c?.system_id), systems.map((x) => opt(x.id, `${x.code} · ${sname(x)}`, x.id === c?.system_id))) as HTMLSelectElement;
+  const affects = h('input', { value: c?.affects ?? '', placeholder: tx('affectsHint') });
+  const who = h('select', null, opt('', '—', !c?.assigned_to), people.map((x) => opt(x.id, x.full_name, x.id === c?.assigned_to)));
+  const ps = h('input', { type: 'datetime-local', value: toLocal(c?.planned_start ?? null) });
+  const pe = h('input', { type: 'datetime-local', value: toLocal(c?.planned_end ?? null) });
+  const ta = (v: string | null | undefined, req = false) => h('textarea', { rows: 2, required: req || undefined }, v ?? '') as HTMLTextAreaElement;
+  const reason = ta(c?.reason), desc = ta(c?.description), impact = ta(c?.impact), plan = ta(c?.plan), test = ta(c?.test_plan), back = ta(c?.backout);
+  const help = h('div', { class: 'mut sm' });
+  const sync = () => { help.textContent = tx(('catHelp_' + cat.value) as TKey); back.required = cat.value !== 'standard'; };
+  cat.addEventListener('change', sync); sync();
+  const { close } = sheet(c ? `${tx('edit')} · ${c.ref}` : tx('newChange'), [
+    help,
+    h('div', { class: 'fg' }, field(tx('chgTitle'), title, { full: true }), field(tx('chgType'), cat), field(tx('risk'), risk),
+      field(tx('system'), sys), field(tx('affects'), affects), field(tx('assigned'), who), h('div'), field(tx('plannedStart'), ps), field(tx('plannedEnd'), pe)),
+    field(tx('chgReason'), reason, { full: true }), field(tx('chgDesc'), desc, { full: true }), field(tx('impact'), impact, { full: true, help: tx('impactHelp') }),
+    field(tx('chgPlan'), plan, { full: true }), field(tx('testPlan'), test, { full: true }), field(tx('backout'), back, { full: true }),
+    c?.status === 'approved' && c.category === 'normal' ? h('div', { class: 'banner warn' }, tx('editReapprove')) : null,
+  ] as Node[], [h('button', { type: 'submit', class: 'btn p' }, tx('save'))], async () => {
+    try {
+      const r = await rpc<Chg>('change_save', { p: { id: c?.id ?? '', title: title.value, category: cat.value, risk: risk.value, system_id: sys.value, affects: affects.value,
+        assigned_to: who.value, planned_start: fromLocal(ps.value), planned_end: fromLocal(pe.value), reason: reason.value, description: desc.value, impact: impact.value,
+        plan: plan.value, test_plan: test.value, backout: back.value } });
+      close(); toast(r.status === 'approval' ? tx('sentApproval') : tx('saved')); tab = 'changes'; cTab = 'open'; await refresh();
+    } catch { /* shown */ }
+  });
+}
+
+function decideChange(c: Chg, ok: boolean) {
+  const note = h('textarea', { rows: 2, required: !ok || undefined });
+  const { close } = sheet(`${ok ? tx('approve') : tx('reject')} · ${c.ref}`, [h('div', { class: 'sm' }, `${c.title} · ${chgWhat(c)}`),
+    field(ok ? tx('note') : tx('rejectWhy'), note, { full: true }), h('div', { class: 'mut sm' }, tx('mfa'))],
+  [h('button', { type: 'submit', class: 'btn p' }, ok ? tx('approve') : tx('reject'))], async () => {
+    if (!(await ensureMfa(root, render))) return;
+    try { await rpc('change_decide', { p_id: c.id, p_approve: ok, p_note: note.value.trim() || null }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+function recordResult(c: Chg) {
+  const res = h('select', null, (['success', 'partial', 'failed', 'rolled_back'] as const).map((k) => opt(k, tx(('res_' + k) as TKey), k === 'success'))) as HTMLSelectElement;
+  const s = h('input', { type: 'datetime-local', value: toLocal(c.planned_start ?? new Date().toISOString()) });
+  const e = h('input', { type: 'datetime-local', value: toLocal(new Date().toISOString()) });
+  const note = h('textarea', { rows: 3 }) as HTMLTextAreaElement;
+  res.addEventListener('change', () => { note.required = res.value !== 'success'; });
+  const { close } = sheet(`${tx('recordResult')} · ${c.ref}`, [h('div', { class: 'fg' }, field(tx('howWent'), res), h('div'), field(tx('actualStart'), s), field(tx('actualEnd'), e)),
+    field(tx('whatHappened'), note, { full: true }), h('div', { class: 'mut sm' }, tx('mfa'))],
+  [h('button', { type: 'submit', class: 'btn p' }, tx('save'))], async () => {
+    if (!(await ensureMfa(root, render))) return;
+    try { await rpc('change_done', { p_id: c.id, p_result: res.value, p_note: note.value.trim() || null, p_start: fromLocal(s.value), p_end: fromLocal(e.value) }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+function closeChange(c: Chg) {
+  const note = h('textarea', { rows: 3 });
+  const { close } = sheet(`${tx('reviewClose')} · ${c.ref}`, [h('div', { class: 'sm' }, `${c.title} · ${tx(('res_' + c.result) as TKey)}${c.result_note ? ': ' + c.result_note : ''}`),
+    h('div', { class: 'mut sm' }, tx('closeHelp')), field(tx('reviewNote'), note, { full: true }), h('div', { class: 'mut sm' }, tx('mfa'))],
+  [h('button', { type: 'submit', class: 'btn p' }, tx('reviewClose'))], async () => {
+    if (!(await ensureMfa(root, render))) return;
+    try { await rpc('change_close', { p_id: c.id, p_note: note.value.trim() || null }); close(); toast(tx('changeClosed')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+function cancelChange(c: Chg) {
+  const note = h('textarea', { rows: 2 });
+  const { close } = sheet(`${tx('cancelChange')} · ${c.ref}`, [field(tx('note'), note, { full: true })],
+    [h('button', { type: 'submit', class: 'btn d' }, tx('cancelChange'))], async () => {
+      try { await rpc('change_cancel', { p_id: c.id, p_note: note.value.trim() || null }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+    });
 }
 
 start().catch((e) => mount(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, errText(e), h('button', { class: 'go', onclick: () => location.reload() }, t('retry'))))));
