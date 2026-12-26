@@ -30,7 +30,9 @@ const OPEN = ['supervisor', 'owner', 'it'];
 
 const root = document.getElementById('app')!;
 let me: Whoami;
-let tab: Tab = (TABS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as Tab : 'dashboard';
+/** The page in the address: Self/Team in the menu opens the overview, shown as #team (old #dashboard links still work). */
+const hashKey = () => { const k = location.hash.slice(1); return k === 'team' ? 'dashboard' : k; };
+let tab: Tab = (TABS as readonly string[]).includes(hashKey()) ? hashKey() as Tab : 'dashboard';
 let reqs: Req[] = [], acc: Acc[] = [], systems: Sys[] = [], people: Person[] = [];
 let q = '';
 let leavers: Leaver[] = [];
@@ -42,7 +44,7 @@ const opt = (v: string, label: string, sel = false) => h('option', { value: v, s
 const d = (iso: string | null) => (iso ? fmtDate(iso.slice(0, 10), lang) : '');
 const sname = (s: Sys) => (lang === 'th' && s.name_th ? s.name_th : s.name);
 const pill = (s: string) => h('span', { class: `pill ${s === 'granted' || s === 'removed' ? 'grn' : s === 'rejected' ? 'red' : OPEN.includes(s) ? 'amb' : ''}` }, tx(('st_' + s) as TKey));
-const goTab = (k: Tab) => { tab = k; openRv = null; history.replaceState(null, '', '#' + k); render(); };
+const goTab = (k: Tab) => { tab = k; openRv = null; history.replaceState(null, '', '#' + (k === 'dashboard' ? 'team' : k)); render(); };
 const kpi = (v: number, l: string, tone = '', go?: () => void) =>
   h(go ? 'button' : 'div', { class: `kpi ${tone}`, onclick: go }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 
