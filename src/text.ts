@@ -1,6 +1,7 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  pm: 'Asset PM',
   changes: 'Change log', newChange: 'Log a change', kpiChanges: 'Open changes', changesForYou: 'Changes for you',
   cOpen: 'Planned', cReview: 'To review', cLog: 'Log', edit: 'Edit', planned: 'Planned', assigned: 'Carried out by', risk: 'Risk',
   c_approval: 'Waiting for approval', c_approved: 'Approved', c_done: 'To review', c_closed: 'Closed', c_rejected: 'Rejected', c_cancelled: 'Cancelled',
@@ -44,6 +45,7 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  pm: 'บำรุงรักษาทรัพย์สิน',
   changes: 'บันทึกการเปลี่ยนแปลง', newChange: 'บันทึกการเปลี่ยนแปลง', kpiChanges: 'การเปลี่ยนแปลงที่เปิดอยู่', changesForYou: 'การเปลี่ยนแปลงที่รอคุณ',
   cOpen: 'ตามแผน', cReview: 'รอทบทวน', cLog: 'ประวัติ', edit: 'แก้ไข', planned: 'วางแผนไว้', assigned: 'ผู้ดำเนินการ', risk: 'ความเสี่ยง',
   c_approval: 'รออนุมัติ', c_approved: 'อนุมัติแล้ว', c_done: 'รอทบทวน', c_closed: 'ปิดแล้ว', c_rejected: 'ไม่อนุมัติ', c_cancelled: 'ยกเลิก',

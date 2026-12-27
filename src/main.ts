@@ -8,6 +8,7 @@ import { t, lang } from './shared/i18n';
 import { shell, card, field, sheet } from './shared/shell';
 import { navGroups } from './shared/nav';
 import { tx, type TKey } from './text';
+import { loadPm, pmView, type PmData } from './shared/pmplans';
 
 type Req = { id: string; ref: string; kind: 'grant' | 'remove'; system_id: string; system_code: string; system_name: string; for_id: string; for_name: string;
   requested_by: string; requested_by_name: string; level: string; reason: string | null; needed_by: string | null; status: string;
@@ -23,7 +24,7 @@ type Item = { id: string; review_id: string; system_id: string; system_code: str
 type Leaver = { id: string; full_name: string; employee_no: string | null; unit: string | null; status: string; left_on: string | null; live: number; waiting: number };
 type Person = { id: string; full_name: string; email: string; supervisor_id: string | null };
 
-const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'leavers', 'changes', 'systems'] as const;
+const TABS = ['dashboard', 'work', 'requests', 'access', 'reviews', 'leavers', 'changes', 'pm', 'systems'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN = ['supervisor', 'owner', 'it'];
@@ -35,6 +36,9 @@ const hashKey = () => { const k = location.hash.slice(1); return k === 'team' ? 
 let tab: Tab = (TABS as readonly string[]).includes(hashKey()) ? hashKey() as Tab : 'dashboard';
 let reqs: Req[] = [], acc: Acc[] = [], systems: Sys[] = [], people: Person[] = [];
 let q = '';
+let pm: PmData | null = null;
+/** IT asset PM: shown to whoever sets up plans, and to anyone with IT asset PM jobs to see. */
+const pmOn = () => can(me, 'it', 'pm.edit') || Boolean(pm && pm.jobs.length);
 let leavers: Leaver[] = [];
 let reviews: Review[] = [], todo: Item[] = [], openRv: Review | null = null, rvItems: Item[] = [];
 
@@ -81,6 +85,7 @@ async function loadAll() {
     sb.from('changes').select('*').order('created_at', { ascending: false }).limit(1000),
   ]);
   chgs = (cg.data ?? []) as Chg[];
+  pm = can(me, 'it', 'pm.edit') || can(me, 'field', 'itpm.assign') || can(me, 'field', 'itpm.view') ? await loadPm('it', 'IT', 'itpm') : null;
   reviews = (rv.data ?? []) as Review[];
   leavers = can(me, 'it', 'leavers.view') ? (((await sb.rpc('it_leavers')).data ?? []) as Leaver[]) : [];
   const openIds = reviews.filter((x) => x.status === 'open').map((x) => x.id);
@@ -100,9 +105,9 @@ function render() {
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: waiting || undefined } }),
     title: tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
     acts: [tab === 'changes' && can(me, 'it', 'change.edit') ? h('button', { class: 'btn p', onclick: () => editChange() }, '+ ' + tx('newChange')) : h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
-    tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes') || (k === 'leavers' && can(me, 'it', 'leavers.view')) || (k === 'changes' && (can(me, 'it', 'change.edit') || chgs.length > 0)))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
+    tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes' && k !== 'pm') || (k === 'leavers' && can(me, 'it', 'leavers.view')) || (k === 'changes' && (can(me, 'it', 'change.edit') || chgs.length > 0)) || (k === 'pm' && pmOn()))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && can(me, 'it', 'leavers.view') ? leaversView() : tab === 'changes' ? changesView() : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && can(me, 'it', 'leavers.view') ? leaversView() : tab === 'changes' ? changesView() : tab === 'pm' && pm ? pmView({ team: 'it', data: pm, canEdit: can(me, 'it', 'pm.edit'), mfa: () => ensureMfa(root, render), refresh }) : systemsView());
 }
 
 // ---------- dashboard ----------
