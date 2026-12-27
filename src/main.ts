@@ -1,7 +1,7 @@
 import './shared/fonts';
 import './shared/styles.css';
 import './app.css';
-import { sb, whoami, errText, type Whoami } from './shared/supabase';
+import { sb, whoami, errText, can, type Whoami } from './shared/supabase';
 import { requireSession, ensureMfa, signOut, notice } from './shared/auth';
 import { h, mount, toast, fmtDate, fmtDateTime } from './shared/ui';
 import { t, lang } from './shared/i18n';
@@ -52,10 +52,10 @@ const kpi = (v: number, l: string, tone = '', go?: () => void) =>
 const forMe = () => reqs.filter((r) => r.for_id !== myId() && (
   (r.status === 'supervisor' && (r.for_supervisor_id === myId() || me.access.admin)) ||
   (r.status === 'owner' && (r.system_owner_id === myId() || me.access.admin)) ||
-  (r.status === 'it' && isIt())));
+  (r.status === 'it' && can(me, 'it', 'access.complete'))));
 
 /** Review items waiting on me: mine as owner, or unowned ones for IT. Never my own access. */
-const reviewForMe = () => todo.filter((i) => i.employee_id !== myId() && (i.reviewer_id === myId() || (i.reviewer_id === null && isIt())));
+const reviewForMe = () => todo.filter((i) => i.employee_id !== myId() && (i.reviewer_id === myId() || (i.reviewer_id === null && can(me, 'it', 'review.decide'))));
 
 async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await sb.rpc(fn, args);
@@ -82,7 +82,7 @@ async function loadAll() {
   ]);
   chgs = (cg.data ?? []) as Chg[];
   reviews = (rv.data ?? []) as Review[];
-  leavers = isIt() ? (((await sb.rpc('it_leavers')).data ?? []) as Leaver[]) : [];
+  leavers = can(me, 'it', 'leavers.view') ? (((await sb.rpc('it_leavers')).data ?? []) as Leaver[]) : [];
   const openIds = reviews.filter((x) => x.status === 'open').map((x) => x.id);
   todo = openIds.length ? (((await sb.from('access_review_items').select('*').in('review_id', openIds).is('decision', null).order('system_name').limit(2000)).data ?? []) as Item[]) : [];
   if (openRv) { openRv = reviews.find((x) => x.id === openRv!.id) ?? null; if (openRv) await loadItems(); }
@@ -99,10 +99,10 @@ function render() {
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'it', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: waiting || undefined } }),
     title: tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
-    acts: [tab === 'changes' && isIt() ? h('button', { class: 'btn p', onclick: () => editChange() }, '+ ' + tx('newChange')) : h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
-    tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes') || isIt() || (k === 'changes' && chgs.length > 0))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
+    acts: [tab === 'changes' && can(me, 'it', 'change.edit') ? h('button', { class: 'btn p', onclick: () => editChange() }, '+ ' + tx('newChange')) : h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
+    tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes') || (k === 'leavers' && can(me, 'it', 'leavers.view')) || (k === 'changes' && (can(me, 'it', 'change.edit') || chgs.length > 0)))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && isIt() ? leaversView() : tab === 'changes' ? changesView() : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && can(me, 'it', 'leavers.view') ? leaversView() : tab === 'changes' ? changesView() : systemsView());
 }
 
 // ---------- dashboard ----------
@@ -115,8 +115,8 @@ function dashboardView() {
       kpi(forMe().length + reviewForMe().length + chgForMe().length, tx('kpiYou'), forMe().length + reviewForMe().length + chgForMe().length ? 'amb' : '', () => goTab('work')),
       kpi(open.length, tx('kpiOpen'), '', () => goTab('requests')),
       isIt() ? kpi(acc.length, tx('kpiAccess'), '', () => goTab('access')) : null,
-      isIt() ? kpi(gone.length, tx('kpiLeavers'), gone.length ? 'red' : '', () => goTab('leavers')) : null,
-      isIt() ? kpi(soon.length, tx('kpiLeaving'), soon.length ? 'amb' : '', () => goTab('leavers')) : null,
+      can(me, 'it', 'leavers.view') ? kpi(gone.length, tx('kpiLeavers'), gone.length ? 'red' : '', () => goTab('leavers')) : null,
+      can(me, 'it', 'leavers.view') ? kpi(soon.length, tx('kpiLeaving'), soon.length ? 'amb' : '', () => goTab('leavers')) : null,
       isIt() ? kpi(chgs.filter((c) => c.status === 'approval' || c.status === 'approved').length, tx('kpiChanges'), '', () => goTab('changes')) : null),
     h('div', { class: 'banner info' }, tx('flowHelp')),
     card(tx('yourAccess'), mine.length ? h('ul', { class: 'list' }, mine.map((a) => h('li', null,
@@ -219,7 +219,7 @@ function accessView() {
   const search = h('input', { type: 'search', placeholder: tx('search'), value: q });
   search.addEventListener('input', () => { q = search.value; const pos = search.selectionStart; render(); const s2 = document.querySelector<HTMLInputElement>('.filters input'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
   return [
-    h('div', { class: 'filters' }, search, isIt() ? h('button', { class: 'btn', onclick: () => recordExisting() }, '+ ' + tx('recordExisting')) : null),
+    h('div', { class: 'filters' }, search, can(me, 'it', 'access.record') ? h('button', { class: 'btn', onclick: () => recordExisting() }, '+ ' + tx('recordExisting')) : null),
     card(`${tx('access')} (${list.length})`, list.length ? h('div', { class: 'tw' }, h('table', { class: 't' },
       h('thead', null, h('tr', null, [tx('system'), tx('person'), tx('level'), tx('since'), ''].map((x) => h('th', null, x)))),
       h('tbody', null, list.map((a) => h('tr', null,
@@ -244,7 +244,7 @@ function recordExisting() {
 }
 
 // ---------- access reviews ----------
-const canDecide = (i: Item) => i.employee_id !== myId() && (i.reviewer_id === myId() || isIt());
+const canDecide = (i: Item) => i.employee_id !== myId() && (i.reviewer_id === myId() || can(me, 'it', 'review.decide'));
 const rvTitle = (r: Review | undefined) => (r ? `${r.ref} · ${r.title}` : '');
 
 function itemList(items: Item[], showReview = false) {
@@ -284,7 +284,7 @@ function reviewsView() {
           r.due_on ? `${tx('due')} ${d(r.due_on)}` : null, r.closed_at ? `${tx('closed_')} ${d(r.closed_at)}` : null].filter(Boolean).join(' · ')),
         h('progress', { max: r.items || 1, value: r.decided })),
       h('span', { class: `pill ${r.status === 'open' ? 'amb' : 'grn'}` }, r.status === 'open' ? tx('open_') : tx('closed_'))))) : h('div', { class: 'empty' }, tx('noReviews')), {
-      flush: true, acts: isIt() ? [h('button', { class: 'btn sm p', onclick: () => startReview() }, '+ ' + tx('startReview'))] : [],
+      flush: true, acts: can(me, 'it', 'review.run') ? [h('button', { class: 'btn sm p', onclick: () => startReview() }, '+ ' + tx('startReview'))] : [],
     }),
   ];
 }
@@ -305,7 +305,7 @@ function reviewDetail(r: Review) {
   return [
     h('div', { class: 'filters' }, h('button', { class: 'btn', onclick: () => { openRv = null; render(); } }, '← ' + tx('back')),
       h('button', { class: 'btn', onclick: csv }, tx('download')),
-      isIt() && r.status === 'open' ? h('button', { class: 'btn p', disabled: left > 0 || undefined, onclick: close }, tx('closeReview')) : null),
+      can(me, 'it', 'review.run') && r.status === 'open' ? h('button', { class: 'btn p', disabled: left > 0 || undefined, onclick: close }, tx('closeReview')) : null),
     h('div', { class: 'kpis' }, kpi(r.items, tx('access')), kpi(r.decided, tx('decided')), kpi(left, tx('toReview'), left ? 'amb' : ''),
       kpi(r.removed, tx('removing'), r.removed ? 'red' : '')),
     card(`${rvTitle(r)}${r.due_on ? ` · ${tx('due')} ${d(r.due_on)}` : ''}`, rvItems.length ? itemList(rvItems) : h('div', { class: 'empty' }, tx('nothing')), { flush: true }),
@@ -379,9 +379,9 @@ let cTab: 'open' | 'review' | 'log' = 'open';
 const chgWhat = (c: Chg) => (c.system_name ? `${c.system_code} ${c.system_name}` : c.affects ?? '');
 const needsApproval = (c: Chg) => c.status === 'approval' || (c.category === 'emergency' && !c.approved_by && (c.status === 'approved' || c.status === 'done'));
 const notMine = (c: Chg) => c.requested_by !== myId() && c.assigned_to !== myId() && c.done_by !== myId();
-const canApprove = (c: Chg) => needsApproval(c) && notMine(c) && (c.approver_id === myId() || Boolean(me.access.admin) || (c.approver_id === null && isIt()));
-const canDo = (c: Chg) => c.status === 'approved' && isIt() && (c.assigned_to === null || c.assigned_to === myId() || Boolean(me.access.admin));
-const canClose = (c: Chg) => c.status === 'done' && isIt() && (c.done_by !== myId() || Boolean(me.access.admin)) && !(c.category === 'emergency' && !c.approved_by);
+const canApprove = (c: Chg) => needsApproval(c) && notMine(c) && (c.approver_id === myId() || Boolean(me.access.admin) || (c.approver_id === null && can(me, 'it', 'change.approve')));
+const canDo = (c: Chg) => c.status === 'approved' && can(me, 'it', 'change.do') && (c.assigned_to === null || c.assigned_to === myId() || Boolean(me.access.admin));
+const canClose = (c: Chg) => c.status === 'done' && can(me, 'it', 'change.close') && (c.done_by !== myId() || Boolean(me.access.admin)) && !(c.category === 'emergency' && !c.approved_by);
 const chgForMe = () => chgs.filter((c) => canApprove(c) || (canDo(c) && c.assigned_to === myId()) || canClose(c));
 const chgPill = (c: Chg) => h('span', { class: `pill ${c.status === 'closed' ? 'grn' : c.status === 'rejected' ? 'red' : c.status === 'cancelled' ? '' : 'amb'}` },
   c.status === 'approved' && needsApproval(c) ? tx('c_emergencyOpen') : tx(('c_' + c.status) as TKey));
@@ -442,8 +442,8 @@ function showChange(c: Chg) {
       step(tx('reviewed'), c.closed_by_name, c.closed_at, c.status === 'done', c.review_note)),
     c.status === 'cancelled' && c.result_note ? h('div', { class: 'mut sm' }, `${tx('cancelled')}: ${c.result_note}`) : null,
   ] as Node[], [
-    isIt() && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { close(); cancelChange(c); } }, tx('cancelChange')) : null,
-    isIt() && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); editChange(c); } }, tx('edit')) : null,
+    can(me, 'it', 'change.cancel') && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { close(); cancelChange(c); } }, tx('cancelChange')) : null,
+    can(me, 'it', 'change.edit') && (c.status === 'approval' || c.status === 'approved') ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); editChange(c); } }, tx('edit')) : null,
     canApprove(c) ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); decideChange(c, false); } }, tx('reject')) : null,
     canApprove(c) ? h('button', { type: 'button', class: 'btn p', onclick: () => { close(); decideChange(c, true); } }, tx('approve')) : null,
     canDo(c) ? h('button', { type: 'button', class: 'btn p', onclick: () => { close(); recordResult(c); } }, tx('recordResult')) : null,
