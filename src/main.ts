@@ -1,7 +1,7 @@
 import './shared/fonts';
 import './shared/styles.css';
 import './app.css';
-import { sb, whoami, errText, can, type Whoami } from './shared/supabase';
+import { sb, whoami, errText, can, type Whoami, owners, keptIn } from './shared/supabase';
 import { requireSession, ensureMfa, signOut, notice } from './shared/auth';
 import { h, mount, toast, fmtDate, fmtDateTime } from './shared/ui';
 import { t, lang } from './shared/i18n';
@@ -107,7 +107,7 @@ function render() {
     acts: [tab === 'changes' && can(me, 'it', 'change.edit') ? h('button', { class: 'btn p', onclick: () => editChange() }, '+ ' + tx('newChange')) : h('button', { class: 'btn p', onclick: () => newRequest() }, '+ ' + tx('newRequest'))],
     tabs: TABS.filter((k) => !SIDE.includes(k) && ((k !== 'leavers' && k !== 'changes' && k !== 'pm') || (k === 'leavers' && can(me, 'it', 'leavers.view')) || (k === 'changes' && (can(me, 'it', 'change.edit') || chgs.length > 0)) || (k === 'pm' && pmOn()))).map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && can(me, 'it', 'leavers.view') ? leaversView() : tab === 'changes' ? changesView() : tab === 'pm' && pm ? pmView({ team: 'it', data: pm, canEdit: can(me, 'it', 'pm.edit'), mfa: () => ensureMfa(root, render), refresh }) : systemsView());
+  mount(view, tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'requests' ? requestsView() : tab === 'access' ? accessView() : tab === 'reviews' ? reviewsView() : tab === 'leavers' && can(me, 'it', 'leavers.view') ? leaversView() : tab === 'changes' ? changesView() : tab === 'pm' && pm ? [itEquipCard(), ...pmView({ team: 'it', data: pm, canEdit: can(me, 'it', 'pm.edit'), mfa: () => ensureMfa(root, render), refresh })] : systemsView());
 }
 
 // ---------- dashboard ----------
@@ -530,3 +530,49 @@ function cancelChange(c: Chg) {
 }
 
 start().catch((e) => mount(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, errText(e), h('button', { class: 'go', onclick: () => location.reload() }, t('retry'))))));
+
+
+// ---------- IT equipment kept here while the Assets app is off (owner rule, 12-31) ----------
+type ItEq = { id: string; code: string; name: string; name_th: string | null; asset_type: string | null; site_id: string | null; site_name: string | null;
+  location: string | null; make: string | null; model: string | null; serial_no: string | null; criticality: string | null; status: string };
+function itEquipCard(): Node {
+  const th = lang === 'th';
+  const box = h('div', null);
+  void Promise.all([owners(), sb.from('assets').select('id, code, name, name_th, asset_type, site_id, site_name, location, make, model, serial_no, criticality, status')
+    .eq('group_code', 'IT').neq('status', 'retired').order('code').limit(5000), sb.from('sites').select('id, code, name').order('code')]).then(([o, a, si]) => {
+    const list = (a.data ?? []) as ItEq[], sites = (si.data ?? []) as { id: string; code: string; name: string }[];
+    const mine = o.assets === 'it' && can(me, 'it', 'pm.edit');
+    if (o.assets === 'assets' || o.assets === 'facility') { mount(box, h('div', { class: 'banner info' }, keptIn(o.assets, lang))); return; }
+    if (o.assets !== 'it') return;
+    mount(box, card(`${th ? 'อุปกรณ์ไอที' : 'IT equipment'} (${list.length})`, list.length ? h('ul', { class: 'list' }, list.map((e) => h('li', { class: mine ? 'r' : '', onclick: () => mine && edit(e) },
+      h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, e.code), ' ', th && e.name_th ? e.name_th : e.name),
+        h('div', { class: 'xs mut' }, [e.asset_type, e.site_name, e.location, [e.make, e.model].filter(Boolean).join(' ')].filter(Boolean).join(' · '))))))
+      : h('div', { class: 'empty' }, th ? 'ยังไม่มีอุปกรณ์' : 'No equipment yet.'),
+    { flush: true, acts: mine ? [h('button', { class: 'btn sm p', onclick: () => edit() }, '+ ' + (th ? 'เพิ่มอุปกรณ์' : 'Add equipment'))] : [] }));
+    function edit(e?: ItEq) {
+      const f = {
+        code: h('input', { value: e?.code ?? '', placeholder: th ? 'เว้นว่างเพื่อออกเลขอัตโนมัติ' : 'Leave blank for the next number' }) as HTMLInputElement,
+        name: h('input', { required: true, value: e?.name ?? '' }) as HTMLInputElement, name_th: h('input', { value: e?.name_th ?? '' }) as HTMLInputElement,
+        asset_type: h('input', { value: e?.asset_type ?? '', placeholder: th ? 'เช่น แล็ปท็อป' : 'e.g. Laptop' }) as HTMLInputElement,
+        site_id: h('select', null, opt('', t('none'), !e?.site_id), sites.map((x) => opt(x.id, `${x.code} · ${x.name}`, x.id === e?.site_id))) as HTMLSelectElement,
+        location: h('input', { value: e?.location ?? '' }) as HTMLInputElement, make: h('input', { value: e?.make ?? '' }) as HTMLInputElement,
+        model: h('input', { value: e?.model ?? '' }) as HTMLInputElement, serial_no: h('input', { value: e?.serial_no ?? '' }) as HTMLInputElement,
+        criticality: h('select', null, ['low', 'medium', 'high', 'critical'].map((x) => opt(x, x, x === (e?.criticality ?? 'medium')))) as HTMLSelectElement,
+        status: h('select', null, [['active', th ? 'ใช้งาน' : 'In use'], ['out_of_service', th ? 'งดใช้งาน' : 'Out of service'], ['retired', th ? 'ปลดระวาง' : 'Retired']]
+          .map(([x, l]) => opt(x, l, x === (e?.status ?? 'active')))) as HTMLSelectElement,
+      };
+      const { close } = sheet(e ? `${th ? 'แก้ไข' : 'Edit'} · ${e.code}` : (th ? 'เพิ่มอุปกรณ์' : 'Add equipment'), [h('div', { class: 'fg' },
+        field(th ? 'รหัส' : 'Code', f.code), field(th ? 'ประเภท' : 'Type', f.asset_type), field(th ? 'ชื่อ' : 'Name', f.name), field(th ? 'ชื่อ (ไทย)' : 'Name (Thai)', f.name_th),
+        field(th ? 'สถานที่' : 'Site', f.site_id), field(th ? 'ตำแหน่ง' : 'Location', f.location), field(th ? 'ยี่ห้อ' : 'Make', f.make), field(th ? 'รุ่น' : 'Model', f.model),
+        field(th ? 'หมายเลขซีเรียล' : 'Serial no.', f.serial_no), field(th ? 'ความสำคัญ' : 'Criticality', f.criticality), field(th ? 'สถานะ' : 'Status', f.status))],
+      [h('button', { type: 'submit', class: 'btn p' }, th ? 'บันทึก' : 'Save')], async () => {
+        if (!(await ensureMfa(root, render))) return;
+        const p: Record<string, string> = { id: e?.id ?? '' };
+        for (const [k, el] of Object.entries(f)) p[k] = el.value.trim();
+        try { await rpc('app_equipment_save', { p_app: 'it', p }); } catch { return; }
+        close(); toast(th ? 'บันทึกแล้ว' : 'Saved'); await refresh();
+      });
+    }
+  });
+  return box;
+}
